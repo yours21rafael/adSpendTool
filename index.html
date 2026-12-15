@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yahoo ad budget optimizer</title>
+<meta name="claude:search" content="A tool that reads Yahoo! Shopping item-reach ad report CSVs covering several months and recommends which products deserve more ad budget. It scores each product on CVR, ROAS, CTR and CPC with recent months weighted more, shows each product's monthly trend, and projects store ROAS against a target of average plus 10 or 15 percent. Looks like a precision instrument: aluminium ground, black type, an orange pointer on a long ROAS scale, and a sortable product table.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#f6f6f7,#1d1f22);--ink:light-dark(#111214,#ecedef);--mute:light-dark(#5d6168,#9a9fa7);--line:light-dark(#cfd1d5,#33363b);--acc:#ff4f00;--up:light-dark(#137a3a,#3fbf6e);--up2:light-dark(#0b5c2a,#6be095);--test:light-dark(#1f5fbf,#6aa5ff);--fix:light-dark(#8a5a00,#e0b050);--down:light-dark(#b4232c,#ff6b72);--hold:light-dark(#6b6f76,#8d9198)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:500;line-height:1.05;margin:0}h1{font-size:clamp(28px,4.5vw,44px)}h2{font-size:22px;margin-bottom:12px}
+.w{max-width:1240px;margin:0 auto;padding:0 20px}
+button,input,select{font:inherit;font-size:16px;color:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}.mute{color:var(--mute)}
+pre,.scroll{overflow-x:auto}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:28px 0 18px}header p{margin:8px 0 0;color:var(--mute);max-width:70ch}
+#drop{margin-top:18px;border:1.5px dashed var(--line);border-radius:10px;padding:16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--card)}
+#drop.over{border-color:var(--acc)}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:500}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+#files{display:flex;flex-wrap:wrap;gap:6px;font-size:14px}#files span{background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:2px 10px}
+</style>
+<header class="w">
+<h1 id="headline">Which products deserve more ad budget</h1>
+<p>Upload Yahoo! Shopping 広告詳細レポート (アイテムリーチ・商品別・月別) CSVs, several months at a time. Recent months count more, and each product's month-by-month direction affects its recommendation.</p>
+<div id="drop">
+<button class="btn" id="pick">Upload CSV files</button><input type="file" id="fi" accept=".csv,text/csv" multiple hidden>
+<span class="mute" style="font-size:14px">or drop them here. Files are read in your browser only.</span>
+<button class="btn ghost" id="clear">Clear data</button>
+<div id="files" style="flex-basis:100%"></div>
+</div>
+</header>
+
+<style>
+#gauge{background:var(--card);border-block:1px solid var(--line);padding:22px 0 26px;margin-top:8px}
+.kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px;margin-bottom:22px}
+.kp b{display:block;font-size:clamp(24px,3.2vw,34px);font-weight:500;line-height:1.1}.kp small{color:var(--mute);font-size:13px}
+#scale{position:relative;height:96px}
+#scale .bar{position:absolute;left:0;right:0;top:46px;height:2px;background:var(--ink)}
+.tk{position:absolute;top:40px;width:1px;height:14px;background:var(--ink)}
+.tl{position:absolute;top:58px;transform:translateX(-50%);font-size:13px;color:var(--mute);white-space:nowrap}
+.mk{position:absolute;transform:translateX(-50%);text-align:center;font-size:13px;white-space:nowrap}
+.mk i{display:block;margin:2px auto 0;width:2px;height:22px;background:currentColor}
+.mk.top{top:0}.mk.proj{color:var(--acc);font-weight:600}
+.mk.bot{top:42px}.mk.bot i{margin:0 auto 2px}
+</style>
+<section id="gauge"><div class="w">
+<div class="kp" id="kpis"></div>
+<div id="scale"></div>
+<p class="mute" id="projnote" style="font-size:14px;margin:6px 0 0"></p>
+</div></section>
+
+<style>
+#set{padding-block:22px 6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+label{display:block;font-size:14px;color:var(--mute)}
+label input,label select{display:block;width:100%;margin-top:4px;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:4px}
+.seg button{flex:1;min-height:44px;border:0;background:var(--card)}.seg button.on{background:var(--ink);color:var(--bg)}
+details{margin-top:14px;font-size:14px}summary{cursor:pointer;min-height:32px}
+</style>
+<section id="set" class="w">
+<h2>Settings</h2>
+<div class="grid">
+<div><label>ROAS target</label><div class="seg" id="tgt"><button data-v="1.10" class="on">Avg +10%</button><button data-v="1.15">Avg +15%</button></div></div>
+<div><label>Conversions counted</label><div class="seg" id="cv"><button data-v="all" class="on">All CV</button><button data-v="direct">Direct CV only</button></div></div>
+<div><label>Budget plan</label><div class="seg" id="bud"><button data-v="neutral" class="on">Cap at current total</button><button data-v="free">Allow growth</button></div></div>
+<label>Recency weight<select id="hl"><option value="1">Strong (latest month dominates)</option><option value="2" selected>Medium</option><option value="6">Light (all months near equal)</option></select></label>
+<label>Min. clicks to judge<input id="minc" type="number" min="0" value="30" inputmode="numeric"></label>
+<label>Reduce below (% of avg ROAS)<input id="redp" type="number" min="0" max="100" value="70" inputmode="numeric"></label>
+</div>
+<details><summary>How products are judged</summary>
+<p>Each product's clicks, spend, orders and sales are combined across months, with each month weighted by recency. CVR and ROAS are pulled toward the store average when clicks are few, so one lucky sale can't trigger a big increase. The score (0–100, 50 = store average) weighs ROAS 40%, CVR 25%, CPC 20% (cheaper is better) and CTR 15%. Trend compares the most recent months with earlier ones. <b>Increase</b> needs ROAS at or above target, healthy CVR and no falling trend. <b>Reduce/Cut</b> applies to products below the reduce line or with no orders after enough clicks. <b>Fix page</b> means people click but don't buy. <b>Fix image/title</b> means ROAS is fine but few people click. The projection assumes each product keeps its current ROAS when its budget changes. Real returns usually fall a little as spend grows, so treat it as an upper bound.</p>
+</details>
+</section>
+
+<style>
+#chartS{padding-block:22px}
+#sc{width:100%;height:340px;display:block;background:var(--card);border:1px solid var(--line);border-radius:10px}
+#sc text{font:12px Geist,sans-serif;fill:var(--mute)}
+.lg{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;margin-top:8px}.lg span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--c);margin-right:6px}
+</style>
+<section id="chartS" class="w">
+<h2>ROAS vs CVR by product</h2>
+<p class="mute" style="margin:-6px 0 10px;font-size:14px">Bubble size = recent ad spend. Top-right products are your best candidates for more budget. Click a bubble to jump to its row.</p>
+<svg id="sc" role="img" aria-label="Scatter of products by CVR and ROAS"></svg>
+<div class="lg" id="lg"></div>
+</section>
+
+<style>
+#tbl{padding-block:10px 50px}
+.bar2{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.chip{min-height:36px;padding:0 12px;border-radius:20px;border:1px solid var(--line);background:var(--card);font-size:14px}.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#q{min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);flex:1 1 200px}
+table{border-collapse:collapse;width:100%;font-size:14px;background:var(--card)}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top;white-space:nowrap}
+th{font-weight:500;color:var(--mute);cursor:pointer;position:sticky;top:0;background:var(--card);user-select:none}
+th.l,td.l{text-align:left}td.nm{white-space:normal;min-width:240px;max-width:360px}
+td.nm small{display:block;color:var(--mute)}
+.tag{display:inline-block;padding:2px 9px;border-radius:12px;color:#fff;font-size:13px;font-weight:500;background:var(--c)}
+tr.main{cursor:pointer}tr.main:hover td{background:color-mix(in srgb,var(--acc) 6%,transparent)}
+tr.det td{background:var(--bg);white-space:normal}
+.mt{font-size:13px}.mt td,.mt th{padding:4px 8px;background:transparent;position:static}
+.why{white-space:normal;min-width:220px;text-align:left;color:var(--mute);font-size:13px}
+.tr-up{color:var(--up)}.tr-dn{color:var(--down)}
+.scroll{max-height:75vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+</style>
+<section id="tbl" class="w">
+<h2>Product recommendations</h2>
+<div class="bar2" id="chips"></div>
+<div class="bar2"><input id="q" type="search" placeholder="Search name or code"><button class="btn ghost" id="copy">Copy results as CSV</button><span id="msg" class="mute" style="font-size:14px"></span></div>
+<div class="scroll"><table><thead><tr id="hd"></tr></thead><tbody id="tb"></tbody></table></div>
+</section>
+
+<script>
+{
+const SAMPLE=[];
+const A={inc2:{t:'Increase +30%',c:'var(--up2)',p:.30},inc:{t:'Increase +15%',c:'var(--up)',p:.15},test:{t:'Test +10%',c:'var(--test)',p:.10},hold:{t:'Hold',c:'var(--hold)',p:0},watch:{t:'Hold, falling',c:'var(--hold)',p:0},fixp:{t:'Fix page',c:'var(--fix)',p:0},fixc:{t:'Fix image/title',c:'var(--fix)',p:0},red:{t:'Reduce −30%',c:'var(--down)',p:-.30},cut:{t:'Cut −60%',c:'var(--down)',p:-.60},data:{t:'Need data',c:'var(--hold)',p:0}};
+const ORDER=['inc2','inc','test','hold','watch','fixp','fixc','red','cut','data'];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const yen=v=>'¥'+Math.round(v).toLocaleString('ja-JP');
+const pct=(v,d=1)=>isFinite(v)?v.toFixed(d)+'%':'–';
+const rp=v=>isFinite(v)?Math.round(v).toLocaleString('ja-JP')+'%':'–';
+let store=new Map(),fileNames=[],S={tgt:'1.10',cv:'all',bud:'neutral',hl:'2',minc:30,redp:70},filter='all',sortK='score',sortD=-1,open=new Set(),res=null;
+try{const s=JSON.parse(localStorage.getItem('yao-set')||'null');if(s)Object.assign(S,s);const d=JSON.parse(localStorage.getItem('yao-data')||'null');if(d){d.rows.forEach(r=>store.set(r[0]+'|'+r[1],r));fileNames=d.files||[]}}catch(e){}
+
+const save=()=>{try{localStorage.setItem('yao-set',JSON.stringify(S));localStorage.setItem('yao-data',JSON.stringify({rows:[...store.values()],files:fileNames}))}catch(e){}};
+
+function parseCSV(t){const out=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}else if(c=='"')q=true;else if(c==','){row.push(f);f=''}else if(c=='\n'||c=='\r'){if(c=='\r'&&t[i+1]=='\n')i++;row.push(f);f='';if(row.length>1||row[0]!=='')out.push(row);row=[]}else f+=c}if(f!==''||row.length){row.push(f);out.push(row)}return out}
+function decode(buf){try{return new TextDecoder('utf-8',{fatal:true}).decode(buf).replace(/^﻿/,'')}catch(e){return new TextDecoder('shift_jis').decode(buf)}}
+const num=v=>{v=String(v??'').replace(/[,¥%\s]/g,'');return v===''||v==='-'?0:+v||0};
+function ingest(name,text){const rows=parseCSV(text);if(rows.length<2)throw new Error('empty file');const h=rows[0].map(s=>s.trim());const ix=n=>h.indexOf(n);
+const need={m:'日付',code:'商品コード',imp:'表示回数',clk:'クリック数',spend:'利用金額（配信実績）',ord:'注文数',sales:'売上金額'};
+for(const k in need)if(ix(need[k])<0)throw new Error('missing column 「'+need[k]+'」');
+const I={m:ix('日付'),code:ix('商品コード'),name:ix('商品名'),cat:ix('カテゴリ名'),imp:ix('表示回数'),clk:ix('クリック数'),spend:ix('利用金額（配信実績）'),ord:ix('注文数'),sales:ix('売上金額'),ordD:ix('注文数（直接CV）'),salesD:ix('売上金額（直接CV）')};
+const loc=new Map();for(const r of rows.slice(1)){if(!r[I.code])continue;const m=String(r[I.m]).replace(/-/g,'/').slice(0,7);const k=m+'|'+r[I.code];let a=loc.get(k);if(!a){a=[m,r[I.code],r[I.name]||'',(r[I.cat]||'').split(' > ').pop(),0,0,0,0,0,0,0];loc.set(k,a)}
+a[4]+=num(r[I.imp]);a[5]+=num(r[I.clk]);a[6]+=num(r[I.spend]);a[7]+=num(r[I.ord]);a[8]+=num(r[I.sales]);a[9]+=I.ordD>=0?num(r[I.ordD]):0;a[10]+=I.salesD>=0?num(r[I.salesD]):0}
+const ms=[...new Set([...loc.values()].map(a=>a[0]))].sort();return{loc,ms}}
+async function handle(list){let msgs=[];const firstReal=fileNames[0]&&fileNames[0].startsWith('Sample');if(firstReal){store.clear();fileNames=[]}
+for(const f of list){try{const {loc,ms}=ingest(f.name,decode(await f.arrayBuffer()));loc.forEach((v,k)=>store.set(k,v));fileNames.push(f.name+' ('+(ms.length>1?ms[0]+'–'+ms.at(-1):ms[0])+')')}catch(e){msgs.push(f.name+': '+e.message)}}
+save();run();if(msgs.length)$('files').insertAdjacentHTML('beforeend','<span style="color:var(--down)">'+esc(msgs.join(' / '))+'</span>')}
+
+function compute(){
+const rows=[...store.values()];const months=[...new Set(rows.map(r=>r[0]))].sort();const n=months.length;const hl=+S.hl;
+const w=m=>Math.pow(.5,(n-1-months.indexOf(m))/hl);const dir=S.cv==='direct';
+const P=new Map();const T={imp:0,clk:0,sp:0,o:0,s:0};const raw={sp:0,s:0,o:0,clk:0,imp:0};const byM=months.map(()=>({sp:0,s:0}));
+for(const r of rows){const o=dir?r[9]:r[7],s=dir?r[10]:r[8],wt=w(r[0]);let p=P.get(r[1]);if(!p){p={code:r[1],name:r[2],cat:r[3],m:months.map(()=>null),imp:0,clk:0,sp:0,o:0,s:0};P.set(r[1],p)}
+if(r[2])p.name=r[2];const mi=months.indexOf(r[0]);p.m[mi]={imp:r[4],clk:r[5],sp:r[6],o,s};
+p.imp+=r[4]*wt;p.clk+=r[5]*wt;p.sp+=r[6]*wt;p.o+=o*wt;p.s+=s*wt;T.imp+=r[4]*wt;T.clk+=r[5]*wt;T.sp+=r[6]*wt;T.o+=o*wt;T.s+=s*wt;
+raw.sp+=r[6];raw.s+=s;raw.o+=o;raw.clk+=r[5];raw.imp+=r[4];byM[mi].sp+=r[6];byM[mi].s+=s}
+const B={ctr:T.clk/T.imp*100,cpc:T.sp/T.clk,cvr:T.o/T.clk*100,roas:T.s/T.sp*100};
+const avgR=raw.s/raw.sp*100;const tgt=avgR*(+S.tgt);const red=avgR*S.redp/100;const lastM=byM[n-1];const latestR=lastM.s/lastM.sp*100;
+const K=20;const recentN=n>=4?2:1;
+const L=Math.log2,cl=v=>Math.max(.25,Math.min(4,v||.25));
+const out=[];
+for(const p of P.values()){
+const cvr=(p.o+B.cvr/100*K)/(p.clk+K)*100;const pr=K*B.cpc;const roas=(p.s+B.roas/100*pr)/(p.sp+pr)*100;
+const ctr=p.imp?p.clk/p.imp*100:0;const cpc=p.clk?p.sp/p.clk:B.cpc;
+const rawR=p.sp?p.s/p.sp*100:0,rawC=p.clk?p.o/p.clk*100:0;
+let score=50+25*(.4*L(cl(roas/B.roas))+.25*L(cl(cvr/B.cvr))+.2*L(cl(B.cpc/cpc))+.15*L(cl(ctr/B.ctr)));
+// trend
+let trend='single',tv=0;if(n>1){const agg=a=>a.reduce((t,x)=>x?{clk:t.clk+x.clk,sp:t.sp+x.sp,o:t.o+x.o,s:t.s+x.s}:t,{clk:0,sp:0,o:0,s:0});
+const rc=agg(p.m.slice(n-recentN)),ea=agg(p.m.slice(0,n-recentN));
+if(ea.clk<10&&rc.clk>0)trend='new';else if(rc.clk<5&&ea.clk>=10)trend='stopped';else if(ea.clk>=10){const rR=(rc.s+B.roas/100*pr)/(rc.sp+pr),eR=(ea.s+B.roas/100*pr)/(ea.sp+pr),rC=(rc.o+B.cvr/100*K)/(rc.clk+K),eC=(ea.o+B.cvr/100*K)/(ea.clk+K);tv=.6*L(rR/eR)+.4*L(rC/eC);trend=tv>.2?'up':tv<-.2?'down':'flat'}}
+if(trend==='up')score+=6;if(trend==='down')score-=6;score=Math.max(0,Math.min(100,score));
+const enough=p.clk>=S.minc;let a,why;
+if(!enough){if(p.o>=.9&&rawR>=tgt){a='test';why='Few clicks so far, but sales come in above target ROAS. Worth a small test.'}else{a='data';why=`Only ${Math.round(p.clk)} weighted clicks. Not enough to judge yet.`}}
+else if(p.o<.5){a='cut';why='Enough clicks but no orders.'}
+else if(roas<red*.5){a='cut';why=`ROAS ${rp(roas)} is far below the store average (${rp(avgR)}).`}
+else if(roas<red){a='red';why=`ROAS ${rp(roas)} is below the reduce line (${rp(red)}) and pulls the store average down.`}
+else if(roas>=tgt&&cvr>=B.cvr*.6){if(trend==='down'){a='watch';why='Above target overall, but ROAS/CVR have been falling recently. Hold until it steadies.'}else if(score>=70){a='inc2';why=`Strong all round: ROAS ${rp(roas)} vs target ${rp(tgt)}, CVR ${pct(cvr)}.`+(trend==='up'?' Rising lately.':'')}else{a='inc';why=`ROAS ${rp(roas)} clears the ${rp(tgt)} target.`+(cpc>B.cpc*1.3?' CPC is high, so watch costs.':'')}}
+else if(ctr>=B.ctr&&cvr<B.cvr*.6){a='fixp';why=`Good CTR (${pct(ctr,2)}) but low CVR (${pct(cvr)}). Shoppers click and leave, so check price, photos and reviews before spending more.`}
+else if(ctr<B.ctr*.6&&roas>=avgR){a='fixc';why=`ROAS is fine but CTR is low (${pct(ctr,2)}). A better main image or title would bring more clicks at the same efficiency.`}
+else if(trend==='up'&&roas>=avgR){a='test';why='Between average and target, and improving. Test a small increase.'}
+else{a='hold';why=`ROAS ${rp(roas)} is between the reduce line and the target.`}
+const last=p.m[n-1];const base=last?last.sp:0;
+out.push({...p,ctr,cpc,cvr,roas,rawR,rawC,score,trend,tv,a,why,base,lastSales:last?last.s:0})}
+// budget plan
+let up=0,down=0;out.forEach(r=>{const d=r.base*A[r.a].p;if(d>0)up+=d;else down+=-d});
+const scale=S.bud==='neutral'&&up>0?Math.min(1,down/up):1;
+out.forEach(r=>{let p=A[r.a].p;if(p>0)p*=scale;r.chg=p;r.newB=r.base*(1+p)});
+const oldSp=out.reduce((t,r)=>t+r.base,0),newSp=out.reduce((t,r)=>t+r.newB,0);
+const newS=out.reduce((t,r)=>t+r.newB*(r.base?r.lastSales/r.base:0),0);
+const projR=newSp?newS/newSp*100:0;
+return{out,months,B,avgR,tgt,red,latestR,projR,oldSp,newSp,raw,byM,scale,t10:avgR*1.1,t15:avgR*1.15}}
+
+function render(){
+const empty=!store.size;['gauge','chartS','tbl'].forEach(id=>$(id).hidden=empty);
+if(empty){res=null;$('files').innerHTML='';$('headline').textContent='Upload your Yahoo ad reports to start';return}
+res=compute();const R=res;const n=R.months.length;
+$('files').innerHTML=fileNames.map(f=>'<span>'+esc(f)+'</span>').join('');
+const cnt=k=>R.out.filter(r=>k.includes(r.a));
+const incs=cnt(['inc2','inc']);const hit=R.projR>=R.tgt;
+$('headline').textContent=incs.length?`${incs.length} products deserve more budget`+(hit?', and the plan reaches the ROAS target':', but the plan falls short of the ROAS target'):'No product clears the ROAS target yet';
+$('kpis').innerHTML=[[R.months[0]+(n>1?' – '+R.months.at(-1):''),n+' month'+(n>1?'s':'')+' · '+R.out.length+' products'],[rp(R.avgR),'Average ROAS (period)'],[rp(R.latestR),'Latest month ROAS ('+R.months.at(-1)+')'],[rp(R.tgt),'Target (avg +'+Math.round((+S.tgt-1)*100)+'%)'],[rp(R.projR),'Projected ROAS after plan'],[yen(R.newSp),'Planned monthly spend (now '+yen(R.oldSp)+')']].map(([b,s],i)=>`<div><b class="num" style="${i==4?'color:var(--acc)':''}">${esc(b)}</b><small>${esc(s)}</small></div>`).join('');
+// scale
+const pts=[['Avg',R.avgR,'top'],['Latest',R.latestR,'bot'],['+10%',R.t10,'bot'],['+15%',R.t15,'bot'],['Projected',R.projR,'top proj']];
+const lo=Math.min(...pts.map(p=>p[1]))*.9,hi=Math.max(...pts.map(p=>p[1]))*1.05;const X=v=>((v-lo)/(hi-lo)*100).toFixed(2)+'%';
+let ticks='';const step=Math.pow(10,Math.floor(Math.log10((hi-lo)/4)));const st=[1,2,5].map(m=>m*step).find(s=>(hi-lo)/s<=6)||step*10;for(let v=Math.ceil(lo/st)*st;v<=hi;v+=st)ticks+=`<div class="tk" style="left:${X(v)}"></div><div class="tl num" style="left:${X(v)}">${Math.round(v).toLocaleString()}%</div>`;
+$('scale').innerHTML='<div class="bar"></div>'+ticks+pts.map(([t,v,c])=>{const b=c.startsWith('bot');return`<div class="mk ${b?'':c}" style="left:${X(v)};top:${b?22:0}px"><span>${t} ${rp(v)}</span><i style="height:${b?6:28}px"></i></div>`}).join('');
+$('projnote').textContent=(hit?'The plan reaches the target. ':'The plan alone does not reach the target. Fixing the "Fix page" and "Fix image/title" products is the next lever. ')+(S.bud==='neutral'?(R.scale<1?`Capped at current total: increases are scaled to ${Math.round(R.scale*100)}% of their size so the money freed by cuts pays for them.`:'Capped at current total: cuts free up more than the increases need, so total spend goes down.'):'Growth allowed: increases are added on top of current spend.')+' Assumes each product keeps its current ROAS as spend changes.';
+// chips
+$('chips').innerHTML=[['all','All',R.out.length],...ORDER.map(k=>[k,A[k].t,cnt([k]).length]).filter(x=>x[2])].map(([k,t,c])=>`<button class="chip${filter==k?' on':''}" data-f="${k}">${esc(t)} · ${c}</button>`).join('');
+drawChart();table()}
+
+function spark(m){const v=m.map(x=>x&&x.sp?x.s/x.sp*100:null);const ok=v.filter(x=>x!=null);if(ok.length<2)return'<span class="mute">–</span>';const mx=Math.max(...ok,1);const W=80,H=22,st=W/(v.length-1);let d='';v.forEach((y,i)=>{if(y==null)return;d+=(d&&v[i-1]!=null?'L':'M')+(i*st).toFixed(1)+','+(H-2-(y/mx)*(H-4)).toFixed(1)});return`<svg width="${W}" height="${H}" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--acc)" stroke-width="1.6"/></svg>`}
+const TR={up:'<span class="tr-up">▲ Rising</span>',down:'<span class="tr-dn">▼ Falling</span>',flat:'Stable',new:'New',stopped:'Stopped',single:'<span class="mute">1 month</span>'};
+const COLS=[['a','Action','l'],['name','Product','l'],['why','Why','l'],['score','Score'],['trend','Trend'],['spark','ROAS by month'],['roas','ROAS'],['cvr','CVR'],['ctr','CTR'],['cpc','CPC'],['clk','Clicks*'],['base','Spend (latest)'],['newB','Suggested']];
+function table(){const R=res;const q=$('q').value.trim().toLowerCase();
+$('hd').innerHTML=COLS.map(([k,t,c])=>`<th class="${c||''}" data-k="${k}">${t}${sortK==k?(sortD>0?' ↑':' ↓'):''}</th>`).join('');
+let L=R.out.filter(r=>(filter=='all'||r.a==filter)&&(!q||(r.name+r.code).toLowerCase().includes(q)));
+const key=r=>sortK=='a'?ORDER.indexOf(r.a):sortK=='trend'?r.tv:sortK=='name'?r.name:r[sortK];
+L.sort((x,y)=>{const a=key(x),b=key(y);return(a>b?1:a<b?-1:0)*sortD});
+$('tb').innerHTML=L.map(r=>{const o=open.has(r.code);return`<tr class="main" data-c="${esc(r.code)}" id="r-${esc(r.code)}"><td class="l"><span class="tag" style="--c:${A[r.a].c}">${A[r.a].t}</span></td><td class="l nm">${esc(r.name)}<small>${esc(r.code)} · ${esc(r.cat)}</small></td><td class="why">${esc(r.why)}</td><td class="num"><b>${Math.round(r.score)}</b></td><td>${TR[r.trend]}</td><td>${spark(r.m)}</td><td class="num">${rp(r.roas)}</td><td class="num">${pct(r.cvr)}</td><td class="num">${pct(r.ctr,2)}</td><td class="num">${yen(r.cpc)}</td><td class="num">${Math.round(r.clk)}</td><td class="num">${yen(r.base)}</td><td class="num"${r.chg?` style="color:${r.chg>0?'var(--up)':'var(--down)'}"`:''}>${yen(r.newB)}${r.chg?' ('+(r.chg>0?'+':'')+Math.round(r.chg*100)+'%)':''}</td></tr>`+(o?`<tr class="det"><td colspan="${COLS.length}">${detail(r)}</td></tr>`:'')}).join('')||`<tr><td colspan="${COLS.length}" class="l mute">No products match.</td></tr>`}
+function detail(r){const M=res.months;return'<table class="mt"><tr><th class="l">Month</th><th>Impr.</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Orders</th><th>CVR</th><th>Spend</th><th>Sales</th><th>ROAS</th></tr>'+M.map((m,i)=>{const x=r.m[i];if(!x)return`<tr><td class="l">${m}</td><td colspan="9" class="l mute">no data</td></tr>`;return`<tr><td class="l">${m}</td><td>${x.imp.toLocaleString()}</td><td>${x.clk}</td><td>${pct(x.imp?x.clk/x.imp*100:NaN,2)}</td><td>${x.clk?yen(x.sp/x.clk):'–'}</td><td>${x.o}</td><td>${pct(x.clk?x.o/x.clk*100:NaN)}</td><td>${yen(x.sp)}</td><td>${yen(x.s)}</td><td>${x.sp?rp(x.s/x.sp*100):'–'}</td></tr>`}).join('')+'</table><p class="mute" style="margin:6px 0 0;font-size:13px">Score metrics are recency-weighted and smoothed toward the store average for low-click products. This table shows raw monthly figures.</p>'}
+
+function drawChart(){const svg=$('sc');const W=svg.clientWidth||800,H=340,m={l:58,r:16,t:16,b:40};const R=res;const D=R.out.filter(r=>r.clk>=3);
+const xm=Math.max(5,...D.map(r=>r.cvr))*1.08;const ymin=Math.log10(Math.max(50,R.red*.3)),ymax=Math.log10(Math.max(...D.map(r=>r.roas),R.t15)*1.15);
+const X=v=>m.l+v/xm*(W-m.l-m.r),Y=v=>H-m.b-(Math.log10(Math.max(v,10**ymin))-ymin)/(ymax-ymin)*(H-m.t-m.b);const smax=Math.max(...D.map(r=>r.base),1);
+let g=`<line x1="${m.l}" x2="${W-m.r}" y1="${H-m.b}" y2="${H-m.b}" stroke="var(--line)"/>`;
+for(let v=0;v<=xm;v+=xm>30?10:xm>12?5:2)g+=`<text x="${X(v)}" y="${H-m.b+16}" text-anchor="middle">${v}%</text>`;
+[100,200,500,1000,2000,5000,10000,20000].filter(v=>Math.log10(v)>=ymin&&Math.log10(v)<=ymax).forEach(v=>{g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end">${v.toLocaleString()}%</text>`});
+[[R.tgt,'Target '+rp(R.tgt),'var(--acc)'],[R.red,'Reduce line','var(--down)']].forEach(([v,t,c])=>{g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${c}" stroke-width="1.4"/><text x="${W-m.r-4}" y="${Y(v)-5}" text-anchor="end" style="fill:${c}">${t}</text>`});
+g+=`<line x1="${X(R.B.cvr)}" x2="${X(R.B.cvr)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--mute)" stroke-dasharray="4 3"/><text x="${X(R.B.cvr)+4}" y="${m.t+10}">avg CVR</text>`;
+g+=`<text x="${(W+m.l)/2}" y="${H-6}" text-anchor="middle">CVR →</text><text transform="translate(14 ${(H-m.b+m.t)/2}) rotate(-90)" text-anchor="middle">ROAS (log) →</text>`;
+g+=D.sort((a,b)=>b.base-a.base).map(r=>`<circle cx="${X(r.cvr).toFixed(1)}" cy="${Y(r.roas).toFixed(1)}" r="${(4+14*Math.sqrt(r.base/smax)).toFixed(1)}" fill="${A[r.a].c}" fill-opacity=".7" stroke="var(--card)" data-c="${esc(r.code)}" style="cursor:pointer"><title>${esc(r.code)} ${esc(r.name.slice(0,40))}\n${A[r.a].t} · ROAS ${rp(r.roas)} · CVR ${pct(r.cvr)}</title></circle>`).join('');
+svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g;
+const seen=ORDER.filter(k=>R.out.some(r=>r.a==k)).map(k=>A[k].t+'|'+A[k].c);$('lg').innerHTML=seen.map(s=>{const[t,c]=s.split('|');return`<span style="--c:${c}">${t}</span>`}).join('')}
+
+function run(){render()}
+const seg=(id,k)=>{const el=$(id);el.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v==S[k]));el.onclick=e=>{const b=e.target.closest('button');if(!b)return;S[k]=b.dataset.v;el.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));save();run()}};
+seg('tgt','tgt');seg('cv','cv');seg('bud','bud');
+$('hl').value=S.hl;$('minc').value=S.minc;$('redp').value=S.redp;
+$('hl').onchange=e=>{S.hl=e.target.value;save();run()};$('minc').oninput=e=>{S.minc=+e.target.value||0;save();run()};$('redp').oninput=e=>{S.redp=+e.target.value||0;save();run()};
+$('pick').onclick=()=>$('fi').click();$('fi').onchange=e=>{handle([...e.target.files]);e.target.value=''};
+const dz=$('drop');dz.ondragover=e=>{e.preventDefault();dz.classList.add('over')};dz.ondragleave=()=>dz.classList.remove('over');dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');handle([...e.dataTransfer.files])};
+$('clear').onclick=()=>{store.clear();fileNames=[];open.clear();save();run()};
+$('chips').onclick=e=>{const b=e.target.closest('[data-f]');if(!b)return;filter=b.dataset.f;render()};
+$('q').oninput=table;
+$('hd').onclick=e=>{const th=e.target.closest('th');if(!th||th.dataset.k=='spark'||th.dataset.k=='why')return;const k=th.dataset.k;sortD=sortK==k?-sortD:(k=='name'||k=='a'?1:-1);sortK=k;table()};
+$('tb').onclick=e=>{const tr=e.target.closest('tr.main');if(!tr)return;const c=tr.dataset.c;open.has(c)?open.delete(c):open.add(c);table()};
+$('sc').onclick=e=>{const c=e.target.dataset&&e.target.dataset.c;if(!c)return;filter='all';$('q').value='';open.add(c);render();const el=document.getElementById('r-'+c);if(el)el.scrollIntoView({block:'center',behavior:'smooth'})};
+$('copy').onclick=async()=>{const h=['action','code','name','score','trend','roas_pct','cvr_pct','ctr_pct','cpc_yen','weighted_clicks','spend_latest','suggested_spend','reason'];const q=v=>'"'+String(v).replace(/"/g,'""')+'"';const lines=[h.join(',')].concat(res.out.map(r=>[A[r.a].t,r.code,r.name,Math.round(r.score),r.trend,Math.round(r.roas),r.cvr.toFixed(2),r.ctr.toFixed(2),Math.round(r.cpc),Math.round(r.clk),Math.round(r.base),Math.round(r.newB),r.why].map(q).join(',')));try{await navigator.clipboard.writeText(lines.join('\n'));$('msg').textContent='Copied. Paste into a spreadsheet.'}catch(e){$('msg').textContent='Copy was blocked by the browser.'}};
+const ro=new ResizeObserver(()=>res&&!$('chartS').hidden&&drawChart());ro.observe($('sc'));
+run();
+}
+</script>
+</body>
+</html>
